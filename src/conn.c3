@@ -37,15 +37,15 @@ fn Conn*? create(TcpSocket socket, Server* server) {
     return new_conn;
 }
 
-fn void Conn.destroy(&self) {
-    self.server.remove_conn(self); // has something to do with mutex?
+fn void Conn.close(&self) {
+    self.server.remove_conn(self);
     (void)self.socket.close();
     mem::free(self);
 }
 
 fn int _start(void* arg) {
     Conn* conn = (Conn*)arg;
-    defer conn.destroy();
+    defer conn.close();
     conn.run();
     return 0;
 }
@@ -78,8 +78,10 @@ fn void Conn.run(&self) {
 
     while (true) {
         sz? n = self.socket.read(buffer[..]);
-        if (catch n) return;
-        if (n == 0) return; // TODO: connection closed
+        // TODO: what should we do in this case?
+        // im just gonna close the connection for now.
+        if (catch n) break;
+        if (n == 0) break;
 
         switch(self.state) {
             case ConnState.HANDSHAKE:

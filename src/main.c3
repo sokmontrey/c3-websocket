@@ -6,33 +6,26 @@ import std::net::tcp;
 import std::io;
 import std::thread;
 
-fn int client_loop(void* arg) {
-    TcpSocket* socket = (TcpSocket*)arg;
-    defer mem::free(socket);
+fn void on_open(conn::Conn* c) {
+    io::printf("Connection opened\n");
+}
 
-    (void)io::printf("Accepted connection from %s:%d\n", socket.local_address(), socket.local_port());
+fn void on_message(conn::Conn* c, bool is_text, char[] data) {
+    io::printf("Message: %s\n", data);
+}
 
-    char[1024] buffer;
-    while (true) {
-        sz? n = socket.read(buffer[..]);
-        if (catch n) break;
-        if (n == 0) break;
-
-        io::printf("Msg : \"%s\". Size of: %d\n", (String)buffer[:n], n);
-    }
-
-    // TODO: more clean up if the conn is stored somewhere
-    if (catch socket.close()) {
-        io::eprintf("Failed to close socket\n");
-        return 1;
-    }
-
-    return 0;
+fn void on_close(conn::Conn* c) {
+    io::printf("Connection closed\n");
 }
 
 fn int main(String[] args)
 {
-
+    Server*? server = server::create(9001, &on_open, &on_message, &on_close, mem);
+    if (catch server) {
+        io::eprintf("Failed to create server\n");
+        return 1;
+    }
+    server.run();
 
 //     server::Server sever = {
 //         .port = 9001,

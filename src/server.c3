@@ -45,22 +45,26 @@ fn Server*? create(int port, OnOpenFn on_open, OnMessageFn on_message, OnCloseFn
 fn bool Server.remove_conn(&self, Conn* conn) {
     self.lock.lock();
     defer self.lock.unlock();
+    io::printf("Connection removed\n");
     return self.connections.remove_first_item(conn);
 }
 
 fn void Server.add_conn(&self, Conn* conn) {
+    io::printf("Connection added\n");
     self.lock.@in_lock() {
         self.connections.push(conn);
     };
 }
 
 fn void Server.destroy(&self) {
-    // IGNORE: WHAT IF A LANGUAGE FEATURE THAT LET YOU KNOW IF A POINTER IS LEFT UNFREED?
+    // IGNORE: WHAT IF A LANGUAGE FEATURE THAT LET YOU KNOW IF A POINTER
+    //      IS LEFT UNFREED?
     // BUT ALL CONN MUST BE DESTROYED FIRST. how?
-    // next, let's say that each conn are being destroy one by one and removed from the connections list
-    // (assuming all of their thread and all successfully stopped),
-    // would there be a more effecient way to do this without having to deal with lock multiple times?
-    // or potentially dealing with the list having to reallocate memory to move the remaining conns?
+    // next, let's say that each conn are being destroy one by one and removed
+    //      from the connections list (assuming all of their thread and all
+    //      successfully stopped), would there be a more effecient way to do
+    //      this without having to deal with lock multiple times? or potentially
+    //      dealing with the list having to reallocate memory to move the remaining conns?
     self.connections.free();
     self.lock.destroy();
     mem::free(self);
@@ -86,7 +90,7 @@ fn void Server.run(&self) {
 
         self.add_conn(conn);
         if (catch conn.start()) {
-            conn.destroy();
+            conn.close();
             continue;
         }
     }
