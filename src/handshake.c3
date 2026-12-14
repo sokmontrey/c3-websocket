@@ -24,11 +24,13 @@ faultdef
     INVALID_WEBSOCKET_KEY;
 
 struct InHeader {
+    // TODO: Add method, version, etc
     String websocket_client_key;
 }
 
-fn InHeader? parse(String raw_header_str) {
+fn InHeader? parse(char[] raw_header) {
     @pool() {
+        String raw_header_str = (String)raw_header[..]; 
         HashMap{String, String} map;
         map.tinit();
 
@@ -60,22 +62,22 @@ fn InHeader? parse(String raw_header_str) {
         if (!client_key.len) return INVALID_WEBSOCKET_KEY~;
 
         return {
-            .websocket_client_key = client_key,
+            .websocket_client_key = client_key, 
         };
     };
 }
 
 faultdef HEADER_NO_BLANK_LINE;
 
-fn sz? check_blank_line(char[] buffer) {
-    if (buffer.len < 4) return -1;
+fn usz? check_blank_line(char[] buffer) {
+    if (buffer.len < 4)  return HEADER_NO_BLANK_LINE~;
     for (usz i=0; i+4 <= buffer.len; i++) {
         if (buffer[i] == '\r' &&
             buffer[i+1] == '\n' &&
             buffer[i+2] == '\r' &&
             buffer[i+3] == '\n'
         ) {
-            return (sz)(i + 4);
+            return (usz)(i + 4);
         }
     }
     return HEADER_NO_BLANK_LINE~;

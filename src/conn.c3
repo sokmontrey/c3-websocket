@@ -7,6 +7,11 @@ import std::collections::map;
 import handshake;
 import std::thread;
 import server;
+import std::collections::list;
+import in_buffer;
+
+const usz MAX_HANDSHAKE_BUFFER = 8 * 1024;
+const usz MAX_TOTAL_BUFFER = 64 * 1024;
 
 enum ConnState {
     HANDSHAKE,
@@ -16,19 +21,22 @@ enum ConnState {
 }
 
 struct Conn {
-    // TODO: maybe also track the thread?
     Server* server;
     ConnState state;
     TcpSocket socket;
+    InBuffer buffer;
+    Allocator allocator;
 }
 
 faultdef CONN_CREATE_FAILED;
 
-fn Conn*? create(TcpSocket socket, Server* server) {
-    Conn* new_conn = mem::new(Conn, {
-        .server = server,
-        .state  = ConnState.HANDSHAKE,
-        .socket = socket,
+fn Conn*? create(TcpSocket socket, Server* server, Allocator allocator) {
+    Conn* new_conn = alloc::new(allocator, Conn, {
+        .server             = server,
+        .state              = ConnState.HANDSHAKE,
+        .socket             = socket,
+        .buffer             = in_buffer::create(MAX_TOTAL_BUFFER, allocator),
+        .allocator          = allocator,
     });
     if (new_conn == null) {
         io::eprintf("Failed to allocate memory for conn\n");
@@ -37,15 +45,18 @@ fn Conn*? create(TcpSocket socket, Server* server) {
     return new_conn;
 }
 
-fn void Conn.close(&self) {
+fn void Conn.destroy(&self) {
     self.server.remove_conn(self);
     (void)self.socket.close();
-    mem::free(self);
+    self.buffer.free(self.allocator);
+    // does this make sense? Conn create will always give a Conn *.
+    // but what if the user create conn manual on stack?
+    alloc::free(self.allocator, self);
 }
 
 fn int _start(void* arg) {
     Conn* conn = (Conn*)arg;
-    defer conn.close();
+    defer conn.destroy();
     conn.run();
     return 0;
 }
@@ -69,48 +80,65 @@ fn void Conn.send_error(&error) {
     // TODO: figureout the error shape
 }
 
-fn void Conn.send(&self, char[] data) {
-    (void)self.socket.write(data); // TODO: handle the error properly
+fn void? Conn.send(&self, char[] data) {
+    return (void)self.socket.write(data);
 }
 
 fn void Conn.run(&self) {
-    char[1024] buffer;
-
-    while (true) {
-        sz? n = self.socket.read(buffer[..]);
-        // TODO: what should we do in this case?
-        // im just gonna close the connection for now.
-        if (catch n) break;
-        if (n == 0) break;
-
-        switch(self.state) {
-            case ConnState.HANDSHAKE:
-                self.state = self.try_handshake(buffer[:n]);
-            default:
-                continue;
+    if (catch err = self.run_handshake()) {
+        switch (err) {
         }
     }
 }
 
-fn ConnState Conn.try_handshake(&self, char[] buffer) {
-    @pool() {
-        // if buffer size > MAX or timeout SEND_ERROR
+faultdef
+    HANDSHAKE_FAIL_TO_READ_STREAM,
+    HANDSHAKE_CLIENT_CLOSE,
+    HANDSHAKE_LIMIT_REACHED,
+    HANDSHAKE_FAIL_TO_PARSE_HEADER,
+    HANDSHAKE_INVALID_HEADER,
+    HANDSHAKE_FAIL_TO_SEND_101;
 
-        sz? header_size = handshake::check_blank_line(buffer);
+fn void? Conn.run_handshake(&self) {
+    char[1024] temp_buffer;
+    while (true) {
+        sz? n = self.socket.read(temp_buffer[..]);
+        if (catch n) return HANDSHAKE_FAIL_TO_READ_STREAM~;
+        if (n == 0) return HANDSHAKE_CLIENT_CLOSE~;
+
+        if (self.buffer.len + (usz)n >= MAX_HANDSHAKE_BUFFER) {
+            return HANDSHAKE_LIMIT_REACHED~;
+        }
+
+        if (catch self.buffer.add(temp_buffer[:n])) {
+            return HANDSHAKE_LIMIT_REACHED~;
+        }
+
+        usz? header_size = handshake::check_blank_line(self.buffer.unread());
         if (catch header_size) {
-            return ConnState.HANDSHAKE;
+            continue;
         }
 
-        String raw_header_str = (String)buffer[:header_size];
-        InHeader? parsed_header = handshake::parse(raw_header_str);
-        if (catch parsed_header) {
-            return ConnState.CLOSED;
-        }
+        @pool() {
+            char[]? raw_header = self.buffer.tconsume(header_size);
+            if (catch raw_header) {
+                return HANDSHAKE_FAIL_TO_PARSE_HEADER~;
+            }
 
-        String client_key = parsed_header.websocket_client_key;
-        String response_key = handshake::tmake_accept(client_key);
+            InHeader? parsed_header = handshake::parse((String)raw_header[..]);
+            if (catch parsed_header) {
+                // invalid method, websocket client key, version, etc
+                return HANDSHAKE_INVALID_HEADER~;
+            }
 
-        self.send(handshake::tmake_101(response_key));
-        return ConnState.OPEN;
-    };
+            String client_key = parsed_header.websocket_client_key;
+            String response_key = handshake::tmake_accept(client_key);
+
+            if (catch self.send(handshake::tmake_101(response_key))) {
+                return HANDSHAKE_FAIL_TO_SEND_101~;
+            }
+
+            return;
+        };
+    }
 }

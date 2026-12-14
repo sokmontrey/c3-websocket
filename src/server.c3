@@ -17,16 +17,18 @@ struct Server {
     OnMessageFn on_message;
     OnCloseFn on_close;
     List {Conn*} connections;
+    Allocator allocator;
 }
 
 faultdef SERVER_CREATE_FAILED;
 
 fn Server*? create(int port, OnOpenFn on_open, OnMessageFn on_message, OnCloseFn on_close, Allocator allocator) {
-    Server* server = mem::new(Server, {
+    Server* server = alloc::new(allocator, Server, { // i have to change this too.
         .port       = port,
         .on_open    = on_open,
         .on_message = on_message,
         .on_close   = on_close,
+        .allocator  = allocator,
     });
 
     if (server == null) {
@@ -34,7 +36,7 @@ fn Server*? create(int port, OnOpenFn on_open, OnMessageFn on_message, OnCloseFn
     }
 
     if (catch err = server.lock.init()) {
-        mem::free(server);
+        alloc::free(allocator, server);
         return err~;
     }
 
@@ -43,9 +45,9 @@ fn Server*? create(int port, OnOpenFn on_open, OnMessageFn on_message, OnCloseFn
 }
 
 fn bool Server.remove_conn(&self, Conn* conn) {
+    io::printf("Connection removed\n");
     self.lock.lock();
     defer self.lock.unlock();
-    io::printf("Connection removed\n");
     return self.connections.remove_first_item(conn);
 }
 
@@ -60,15 +62,12 @@ fn void Server.destroy(&self) {
     // IGNORE: WHAT IF A LANGUAGE FEATURE THAT LET YOU KNOW IF A POINTER
     //      IS LEFT UNFREED?
     // BUT ALL CONN MUST BE DESTROYED FIRST. how?
-    // next, let's say that each conn are being destroy one by one and removed
-    //      from the connections list (assuming all of their thread and all
-    //      successfully stopped), would there be a more effecient way to do
-    //      this without having to deal with lock multiple times? or potentially
-    //      dealing with the list having to reallocate memory to move the remaining conns?
+    foreach (conn : self.connections) {
+        conn.destroy(); // TODO: also have to deal with closing the thread
+    }
     self.connections.free();
     self.lock.destroy();
-    mem::free(self);
-    // TODO: do i also have to deal with allocator?
+    alloc::free(self.allocator, self);
 }
 
 fn void Server.run(&self) {
@@ -78,19 +77,20 @@ fn void Server.run(&self) {
     while (true) {
         TcpSocket? socket = tcp::accept(&server);
         if (catch socket) {
-            io::eprintf("There's an error while accepting socket connections");
+            io::eprintf("There's an error while accepting socket connections\n");
             continue;
         }
 
-        Conn*? conn = conn::create(socket, self);
+        Conn*? conn = conn::create(socket, self, self.allocator);
         if (catch conn) {
+            (void)socket.close();
             io::eprintf("Failed to create connection\n");
             continue;
         }
 
         self.add_conn(conn);
         if (catch conn.start()) {
-            conn.close();
+            conn.destroy(); 
             continue;
         }
     }
