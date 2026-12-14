@@ -49,8 +49,6 @@ fn void Conn.destroy(&self) {
     self.server.remove_conn(self);
     (void)self.socket.close();
     self.buffer.free(self.allocator);
-    // does this make sense? Conn create will always give a Conn *.
-    // but what if the user create conn manual on stack?
     alloc::free(self.allocator, self);
 }
 
@@ -62,6 +60,10 @@ fn int _start(void* arg) {
 }
 
 faultdef CONN_UNABLE_TO_CREATE_THREAD;
+
+fn void? Conn.shutdown_socket(&self) {
+    return self.socket.shutdown(SocketShutdownHow.BOTH);
+}
 
 fn void? Conn.start(&self) {
     Thread t;

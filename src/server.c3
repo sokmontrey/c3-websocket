@@ -62,9 +62,17 @@ fn void Server.destroy(&self) {
     // IGNORE: WHAT IF A LANGUAGE FEATURE THAT LET YOU KNOW IF A POINTER
     //      IS LEFT UNFREED?
     // BUT ALL CONN MUST BE DESTROYED FIRST. how?
-    foreach (conn : self.connections) {
-        conn.destroy(); // TODO: also have to deal with closing the thread
-    }
+    // foreach (conn : self.connections) {
+    //     conn.destroy(); // TODO: also have to deal with closing the thread
+    // }
+    self.lock.@in_lock() {
+        foreach (conn : self.connections) {
+            // fail shutdown = socket is probably disconnected
+            (void)conn.shutdown_socket();
+        }
+    };
+    // ONLY SAFE WHEN CONNS.len == 0
+    // How to check? not sure
     self.connections.free();
     self.lock.destroy();
     alloc::free(self.allocator, self);
@@ -90,7 +98,7 @@ fn void Server.run(&self) {
 
         self.add_conn(conn);
         if (catch conn.start()) {
-            conn.destroy(); 
+            conn.destroy();
             continue;
         }
     }
