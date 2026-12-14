@@ -35,7 +35,7 @@ fn char[]? InBuffer.consume(&self, usz n, Allocator allocator) {
     if (n > self.len) return BUFFER_INSUFFICIENT_DATA~;
     char[] out = alloc::new_array(allocator, char, (sz)n);
     usz rest = self.len - n;
-    mem::move(out.ptr, self.data.ptr, (sz)n);
+    mem::copy(out.ptr, self.data.ptr, (sz)n);
     mem::move(self.data.ptr, self.data.ptr + n, (sz)rest);
     self.len = rest;
     return out;
