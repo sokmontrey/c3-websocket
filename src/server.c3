@@ -5,10 +5,15 @@ import std::net::tcp;
 import std::io;
 import std::thread;
 import std::collections::list;
+import std::os::posix;
+import libc;
+import std::atomic::types;
 
 alias OnOpenFn = fn void(conn::Conn* c);
 alias OnMessageFn = fn void(conn::Conn* c, bool is_text, char[] data);
 alias OnCloseFn = fn void(conn::Conn* c);
+
+Atomic{bool} is_shutting_down @private;
 
 struct Server {
     ConditionVariable cond;
@@ -81,32 +86,47 @@ fn void Server.destroy(&self) {
     alloc::free(self.allocator, self);
 }
 
-fn int _listen_for_quit(void * arg) {
+fn void quit_handler(int signum, void* _throw_away, void* _throw_away2) {
+    if (signum == libc::SIGINT) {
+        is_shutting_down.store(true);
+    }
+}
+
+
+fn int _quit_listener_thread_fn(void* arg) {
     TcpServerSocket* server = (TcpServerSocket*)arg;
-    // listen for ctrl c somehow
-    // should i be flushing or just closing the server?
+    while(true) {
+        if (is_shutting_down.load()) {
+            (void)server.shutdown(SocketShutdownHow.BOTH);
+            break;
+        }
+        thread::sleep_ms(100);
+    }
     return 0;
 }
 
+// TODO: add fault return for this
 fn void Server.run(&self) {
     TcpServerSocket server = tcp::listen("0.0.0.0", self.port, 16, REUSEADDR)!!;
     defer (void)server.close(); // handle all of these (void) error
     io::printf("Server listening on port %d \n", self.port);
 
-    Thread quit_thread;
-    if (catch quit_thread.create(&_listen_for_quit, &server)) {
-        io::eprintf("Failed to create quit thread\n");
+    Thread quit_listener_thread;
+    if (catch quit_listener_thread.create(&_quit_listener_thread_fn, &server)) {
+        io::eprintf("Failed to create quit listening thread\n");
         return;
     }
 
-    if (catch quit_thread.detach()) {
-        io::eprintf("Failed to detach quit thread\n");
-        return;
-    }
+    defer quit_listener_thread.join();
+
+    posix::install_signal_handler(libc::SIGINT, &quit_handler);
 
     while (true) {
-        TcpSocket? socket = tcp::accept(&server); // but the problem here is that server is being passed in and not a struct method like socket?
-        if (catch socket) {
+        TcpSocket? socket = tcp::accept(&server);
+        if (catch err = socket) {
+            if (is_shutting_down.load()) {
+                return;
+            }
             io::eprintf("There's an error while accepting socket connections\n");
             continue;
         }
