@@ -9,15 +9,6 @@ import std::collections::map;
 const String WEBSOCKET_CLIENT_KEY_CHECK = "sec-websocket-key";
 const String WEBSOCKET_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 
-enum HeaderState {
-    WAIT_HEADERS,
-    VALIDATE,
-    SEND_101,
-    SEND_ERROR,
-    TO_OPEN,
-    TO_CLOSED,
-}
-
 faultdef
     INVALID_HEADER,
     NO_WEBSOCKET_KEY,
@@ -30,7 +21,7 @@ struct InHeader {
 
 fn InHeader? parse(char[] raw_header) {
     @pool() {
-        String raw_header_str = (String)raw_header[..]; 
+        String raw_header_str = (String)raw_header[..];
         HashMap{String, String} map;
         map.tinit();
 
@@ -62,7 +53,7 @@ fn InHeader? parse(char[] raw_header) {
         if (!client_key.len) return INVALID_WEBSOCKET_KEY~;
 
         return {
-            .websocket_client_key = client_key, 
+            .websocket_client_key = client_key,
         };
     };
 }

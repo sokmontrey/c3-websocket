@@ -21,6 +21,7 @@ fn void on_close(conn::Conn* c) {
 fn int main(String[] args)
 {
     Server*? server = server::create(9001, &on_open, &on_message, &on_close, mem);
+    defer (void)server.destroy();
     if (catch server) {
         io::eprintf("Failed to create server\n");
         return 1;
