@@ -11,6 +11,14 @@ struct Frame {
     char[] payload;
 }
 
+fn Frame create(bool fin, char opcode, char[] payload) {
+    return {
+        .fin        = fin,
+        .opcode     = opcode,
+        .payload    = payload,
+    };
+}
+
 enum ParseStatus {
     NEED_MORE,
     OK,
@@ -19,12 +27,12 @@ enum ParseStatus {
 
 struct ParseResult {
     ParseStatus status;
-    usz consumed;
-    Frame frame;
-    // i feel like we need to fundamentally change the way frame is produce instead of doing all of these.
-    // maybe remove frame from parsed result. instead, return pos and len.
-    // and let the _run_frame_loop create frame from the consume instead.
-    // the problem here would be the masking decoding which the parse frame already apply the unmasking to the buffer directly via pointer.
+    usz payload_start;
+    usz payload_len;
+    usz total_consumed;
+    char[4] mask_key;
+    bool fin;
+    char opcode;
 }
 
 fn ParseResult parse_frame(char[] buffer) {
@@ -82,47 +90,46 @@ fn ParseResult parse_frame(char[] buffer) {
     }
     pos += 4;
 
-    char[] payload = buffer[pos:payload_len]; // violating the responsibility
-    if (is_masked) {
-        for (usz i=0; i<payload_len; i++) {
-            payload[i] = payload[i] ^ mask_key[i % 4];
-        }
-    }
-
     return {
-        .status = OK,
-        .consumed = pos + payload_len,
-        .frame = {
-            .fin = fin,
-            .opcode = opcode,
-            .payload = payload,
-        }
+        .status         = OK,
+        .total_consumed       = pos + payload_len,
+        .payload_start  = pos,
+        .fin            = fin,
+        .opcode         = opcode,
+        .mask_key       = mask_key,
+        .payload_len    = payload_len,
     };
 }
 
-// TODO: have a Frame Out struct as the return value
-fn usz encode_frame(char[] out, char opcode, char[] payload) {
-    char fin = 0x80;
-    // TODO: implement masking function and 4 bytes mask codes if true
-    bool is_masked = false;
-    char mask = is_masked ? 0x80 : 0;
-
-    usz pos = 0;
-    out[pos++] = fin | opcode;
-
-    if (payload.len < 126) {
-        out[pos++] = mask | (char)payload.len;
-    } else if (payload.len <= 0xFFFF) {
-        out[pos++] = mask | 126;
-        out[pos++] = (char)(payload.len >> (8 * 1));
-        out[pos++] = (char)(payload.len & 0xFF);
-    } else {
-        out[pos++] = mask | 127;
-        for (int i=7; i>=0; i--) {
-            out[pos++] = (char)(payload.len >> (8 * i));
-        }
+fn void apply_unmask(char[] data, char[4] mask_key) {
+    for (usz i=0; i<data.len; i++) {
+        data[i] = data[i] ^ mask_key[i % 4];
     }
-
-    mem::copy(&out[pos], payload.ptr, payload.len);
-    return pos + payload.len;
 }
+
+// TODO: have a Frame Out struct as the return value
+// fn usz encode_frame(char[] out, char opcode, char[] payload) {
+//     char fin = 0x80;
+//     // TODO: implement masking function and 4 bytes mask codes if true
+//     bool is_masked = false;
+//     char mask = is_masked ? 0x80 : 0;
+//
+//     usz pos = 0;
+//     out[pos++] = fin | opcode;
+//
+//     if (payload.len < 126) {
+//         out[pos++] = mask | (char)payload.len;
+//     } else if (payload.len <= 0xFFFF) {
+//         out[pos++] = mask | 126;
+//         out[pos++] = (char)(payload.len >> (8 * 1));
+//         out[pos++] = (char)(payload.len & 0xFF);
+//     } else {
+//         out[pos++] = mask | 127;
+//         for (int i=7; i>=0; i--) {
+//             out[pos++] = (char)(payload.len >> (8 * i));
+//         }
+//     }
+//
+//     mem::copy(&out[pos], payload.ptr, payload.len);
+//     return pos + payload.len;
+// }

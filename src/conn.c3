@@ -151,13 +151,10 @@ fn void? Conn.run_handshake(&self) {
 
 fn void? Conn.run_open(&self) {
     while(true) {
-        ParseResult? result = self._run_frame_loop();
-        if (catch err = result) {
+        Frame? frame = self._run_frame_loop();
+        if (catch err = frame) {
             return err~;
         }
-
-        char[]? data_plus_payload = self.buffer.tconsume(result.consumed);
-        // the problem here is that result.frame still pointing to something else.
     }
 }
 
@@ -167,7 +164,7 @@ faultdef
     FRAME_FAIL_TO_READ_STREAM,
     FRAME_CLIENT_CLOSED;
 
-fn ParseResult? Conn._run_frame_loop(&self) {
+fn Frame? Conn._run_frame_loop(&self) {
     char[1024] temp_buffer;
 
     while (true) {
@@ -191,7 +188,15 @@ fn ParseResult? Conn._run_frame_loop(&self) {
             case frame::ParseStatus.ERROR:
                 return FRAME_LOOP_FAILED~;
             case frame::ParseStatus.OK:
-                return result;
+                char[]? payload = self.buffer.tcreate_copy(result.payload_start, result.payload_len);
+                if (catch payload) {
+                    return FRAME_LOOP_FAILED~;
+                }
+                if (catch self.buffer.trim(result.total_consumed)) {
+                    return FRAME_LOOP_FAILED~;
+                }
+                frame::apply_unmask(payload, result.mask_key);
+                return frame::create(result.fin, result.opcode, payload); // is the payload a pointer in frame that will get copy by value when return while the value stays?
         }
     }
 }
