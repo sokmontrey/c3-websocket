@@ -21,6 +21,10 @@ struct ParseResult {
     ParseStatus status;
     usz consumed;
     Frame frame;
+    // i feel like we need to fundamentally change the way frame is produce instead of doing all of these.
+    // maybe remove frame from parsed result. instead, return pos and len.
+    // and let the _run_frame_loop create frame from the consume instead.
+    // the problem here would be the masking decoding which the parse frame already apply the unmasking to the buffer directly via pointer.
 }
 
 fn ParseResult parse_frame(char[] buffer) {
@@ -44,15 +48,16 @@ fn ParseResult parse_frame(char[] buffer) {
         return { .status = ERROR };
     }
 
-    if (payload_len == 126) {
-        // next 2 bytes is the actual length
+    const NEXT_2_BYTES_IS_LENGHT_CODE = 126;
+    const NEXT_8_BYTES_IS_LENGHT_CODE = 127;
+
+    if (payload_len == NEXT_2_BYTES_IS_LENGHT_CODE) {
         if (buffer.len < pos + 2) {
             return { .status = NEED_MORE };
         }
         payload_len = ((ulong)buffer[pos] << 8) | buffer[pos+1];
         pos += 2;
-    } else if (payload_len == 127) {
-        // next 8 bytes is the actual length
+    } else if (payload_len == NEXT_8_BYTES_IS_LENGHT_CODE) {
         if (buffer.len < pos + 8) {
             return { .status = NEED_MORE };
         }
@@ -77,7 +82,7 @@ fn ParseResult parse_frame(char[] buffer) {
     }
     pos += 4;
 
-    char[] payload = buffer[pos:payload_len];
+    char[] payload = buffer[pos:payload_len]; // violating the responsibility
     if (is_masked) {
         for (usz i=0; i<payload_len; i++) {
             payload[i] = payload[i] ^ mask_key[i % 4];

@@ -3,12 +3,17 @@ module in_buffer;
 struct InBuffer {
     char[] data;
     usz len;
+    usz cap;
 }
 
 faultdef BUFFER_FULL;
 
 fn InBuffer create(usz cap, Allocator allocator) {
-    return { .data = alloc::new_array(allocator, char, (sz)cap) };
+    return {
+        .data = alloc::new_array(allocator, char, (sz)cap),
+        .len = 0,
+        .cap = cap,
+    };
 }
 
 fn void InBuffer.free(&self, Allocator allocator) {

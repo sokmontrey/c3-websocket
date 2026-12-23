@@ -9,9 +9,11 @@ import std::thread;
 import server;
 import std::collections::list;
 import in_buffer;
+import frame;
 
 const usz MAX_HANDSHAKE_BUFFER = 8 * 1024;
 const usz MAX_TOTAL_BUFFER = 64 * 1024;
+const usz MAX_OPEN_BUFFER = MAX_TOTAL_BUFFER;
 
 enum ConnState {
     HANDSHAKE,
@@ -144,5 +146,52 @@ fn void? Conn.run_handshake(&self) {
 
             return;
         };
+    }
+}
+
+fn void? Conn.run_open(&self) {
+    while(true) {
+        ParseResult? result = self._run_frame_loop();
+        if (catch err = result) {
+            return err~;
+        }
+
+        char[]? data_plus_payload = self.buffer.tconsume(result.consumed);
+        // the problem here is that result.frame still pointing to something else.
+    }
+}
+
+faultdef
+    FRAME_LOOP_FAILED,
+    FRAME_LIMIT_REACHED,
+    FRAME_FAIL_TO_READ_STREAM,
+    FRAME_CLIENT_CLOSED;
+
+fn ParseResult? Conn._run_frame_loop(&self) {
+    char[1024] temp_buffer;
+
+    while (true) {
+        sz? n = self.socket.read(temp_buffer[..]);
+        if (catch n) return FRAME_FAIL_TO_READ_STREAM~;
+        if (n == 0) return FRAME_CLIENT_CLOSED~;
+
+        if (self.buffer.len + (usz)n >= MAX_OPEN_BUFFER) {
+            return FRAME_LIMIT_REACHED~;
+        }
+
+        if (catch self.buffer.add(temp_buffer[:n])) {
+            return FRAME_FAIL_TO_READ_STREAM~;
+        }
+
+        // are we going to have problem since the frame bytes is just a view? and we're consuming the buffer after?
+        ParseResult result = frame::parse_frame(self.buffer.unread());
+        switch (result.status) {
+            case frame::ParseStatus.NEED_MORE:
+                continue;
+            case frame::ParseStatus.ERROR:
+                return FRAME_LOOP_FAILED~;
+            case frame::ParseStatus.OK:
+                return result;
+        }
     }
 }
