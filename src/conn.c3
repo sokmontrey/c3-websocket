@@ -55,8 +55,10 @@ fn void Conn.destroy(&self) {
 fn int _start(void* arg) {
     Conn* conn = (Conn*)arg;
     defer conn.destroy();
-    conn.run();
-    return 0;
+    @pool_init(conn.allocator, 256 * 1024) { // is the unit kb or byte?
+        conn.run();
+        return 0;
+    };
 }
 
 faultdef CONN_UNABLE_TO_CREATE_THREAD;

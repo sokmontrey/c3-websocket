@@ -92,7 +92,6 @@ fn void quit_handler(int signum, void* _throw_away, void* _throw_away2) {
     }
 }
 
-
 fn int _quit_listener_thread_fn(void* arg) {
     TcpServerSocket* server = (TcpServerSocket*)arg;
     while(true) {
